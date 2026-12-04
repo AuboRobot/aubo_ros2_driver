@@ -1,5 +1,4 @@
-# This data structure contains the ToolData structure
-# used by the Universal Robots controller
+# Compatibility message for tool IO and electrical state.
 
 int8 ANALOG_INPUT_RANGE_CURRENT = 0
 int8 ANALOG_INPUT_RANGE_VOLTAGE = 1

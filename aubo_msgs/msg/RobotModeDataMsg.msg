@@ -1,9 +1,4 @@
-# This data structure contains the RobotModeData structure
-# used by the Universal Robots controller
-#
-# This data structure is send at 10 Hz on TCP port 30002
-#
-# Note: this message does not carry all fields from the RobotModeData structure as broadcast by the robot controller, but a subset.
+# Compatibility message for robot mode, power, safety, and program flags.
 
 uint64 timestamp
 bool is_robot_connected
