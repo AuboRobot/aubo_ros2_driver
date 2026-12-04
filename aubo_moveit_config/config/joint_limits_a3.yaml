@@ -1,0 +1,12 @@
+# Velocity and position limits come from the selected A3 URDF.
+# ARCS 5.0.0-alpha.31 reports 10.472 rad/s² maximum acceleration on rob1.
+default_velocity_scaling_factor: 0.1
+default_acceleration_scaling_factor: 0.1
+joint_limits:
+  joint_link1: {has_acceleration_limits: true, max_acceleration: 10.472}
+  joint_link2: {has_acceleration_limits: true, max_acceleration: 10.472}
+  joint_link3: {has_acceleration_limits: true, max_acceleration: 10.472}
+  joint_link4: {has_acceleration_limits: true, max_acceleration: 10.472}
+  joint_link5: {has_acceleration_limits: true, max_acceleration: 10.472}
+  joint_link6: {has_acceleration_limits: true, max_acceleration: 10.472}
+  joint_link7: {has_acceleration_limits: true, max_acceleration: 10.472}

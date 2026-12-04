@@ -3,11 +3,11 @@
 <package format="3">
   <name>aubo_msgs</name>
   <version>2.0.0</version>
-  <description>Message and service definitions for interacting with Universal Robots robot controllers.</description>
-  <maintainer email="g.a.vanderhoorn@tudelft.nl">G.A. vd. Hoorn</maintainer>
-  <maintainer email="miguel.prada@tecnalia.com">Miguel Prada Sarasola</maintainer>
-  <maintainer email="nhg@ipa.fhg.de">Nadia Hammoudeh Garcia</maintainer>
+  <description>ROS 2 messages and services for AUBO robot drivers and controllers.</description>
+  <maintainer email="luxin@aubo-robotics.cn">AUBO Robotics</maintainer>
   <license>BSD-3-Clause</license>
+  <url type="repository">https://github.com/AuboRobot/aubo_ros2_driver</url>
+  <url type="bugtracker">https://github.com/AuboRobot/aubo_ros2_driver/issues</url>
   <author>Andrew Glusiec</author>
   <author>Felix Messmer</author>
 
@@ -28,14 +28,10 @@
     <rosindex>
       <tags>
         <tag>messages</tag>
-        <tag>ros-industrial</tag>
         <tag>services</tag>
-        <tag>universal_robot</tag>
+        <tag>aubo</tag>
       </tags>
     </rosindex>
-    <ros_industrial>
-      <support_level value="community" />
-    </ros_industrial>
     <build_type>ament_cmake</build_type>
   </export>
 </package>

@@ -2,147 +2,60 @@
 
 遨博机器人ROS2驱动
 
-## ROS 2 Jazzy 适配状态
+## 安装与编译（Ubuntu 24.04 / ROS 2 Jazzy）
 
-当前仓库已经完成 ROS 2 Jazzy 的初步适配，`aubo_ros2_driver`、`aubo_description`、`aubo_moveit_config` 可在 Jazzy 环境下完成基础启动、状态显示、MoveIt 规划与轨迹执行。
-
-本次适配已处理的关键问题包括：
-
-- MoveIt OMPL 规划配置适配 Jazzy 参数格式。
-- MoveIt 控制器管理器参数补齐，支持 `joint_trajectory_controller` 执行。
-- `joint_limits.yaml` 补充加速度限制，修复 `AddTimeOptimalParameterization` 失败问题。
-- `SRDF` 虚拟关节修正为 `world -> base_link`。
-- RViz `Planning Scene Topic` 修正为 `/monitored_planning_scene`，使 MotionPlanning 场景机器人状态可正常刷新。
-
-说明：
-
-- 当前文档中的 MoveIt 相关启动方式，均以 Jazzy 适配后的配置为准。
-- 如果是实机调试，仍建议优先完成 URDF 校准后再做 MoveIt 验证。
-
-## 在 rviz 中查看 aubo 机器人模型（以 aubo_i5 为例）
+先建立 ROS 工作区，再把本仓库克隆到 `src` 下。克隆完成后目录为 `~/ws_jazzy/src/aubo_ros2_driver`，各个 ROS 包在该目录内。编译、校准和启动命令都在工作区根目录 `~/ws_jazzy` 执行。模型由 Git 子模块提供，首次克隆后必须初始化：
 
 ```bash
-ros2 launch aubo_description aubo_viewer.launch.py
-```
-
-## 驱动真实机械臂前建议优先完成 URDF 校准
-
-建议先根据机器人当前控制器返回的校准补偿生成校准版 URDF，再进行实机驱动、MoveIt 规划和轨迹验证。
-
-如果直接使用未校准的默认 URDF，可能存在以下风险：
-
-- 规划模型与真实机器人运动学参数不一致，末端位姿存在偏差。
-- RViz、MoveIt 中显示的姿态和实机反馈不完全一致，影响问题定位。
-- TCP 验证、轨迹复现、离线点位比对等依赖模型精度的功能，结果可能不可靠。
-
-推荐方法：
-
-```bash
-cd <your_ros2_ws>
+mkdir -p ~/ws_jazzy/src
+cd ~/ws_jazzy/src
+git clone --branch jazzy https://github.com/AuboRobot/aubo_ros2_driver.git
+cd ~/ws_jazzy
+git -C src/aubo_ros2_driver submodule update --init --recursive
+python3 src/aubo_ros2_driver/scripts/prepare_description.py
 source /opt/ros/jazzy/setup.bash
-python3 src/aubo_description/scripts/calibrate_urdf_dh.py \
-  --robot-model aubo_i5 \
-  --robot-ip 192.168.127.128
-colcon build --packages-select aubo_description
+# 首次使用 rosdep 时按需执行 sudo rosdep init；已有配置无需重复初始化
+rosdep update
+rosdep install --from-paths src/aubo_ros2_driver --ignore-src -r -y --rosdistro jazzy \
+  --skip-keys="gazebo_ros gazebo_ros2_control docker.io"
+CMAKE_BUILD_PARALLEL_LEVEL=4 colcon build --base-paths src/aubo_ros2_driver --packages-skip aubo_gazebo \
+  --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
 ```
 
-说明：
+`aubo_gazebo` 依赖 Gazebo Classic；上述 Jazzy 编译流程跳过此包及其两项依赖。驱动的仿真验收使用 ros2_control mock hardware。
+`--base-paths src/aubo_ros2_driver` 只构建这次克隆进来的仓库。之后若在 `src` 下再放入其他仓库，它们不会被这次命令编进去。
+内存较少时可将 `CMAKE_BUILD_PARALLEL_LEVEL` 降为 `2`。Docker 仅为测试依赖，本次未安装；需要 Docker 测试时移除对应 skip key。
+请以普通用户运行 rosdep，按提示使用 sudo 安装系统包；不要直接用 root 运行 rosdep，否则可能找不到用户的 rosdep 缓存。
 
-- 生成结果默认写入 `src/aubo_description/urdf/<robot_model>_calibrated.urdf`。
-- `--robot-ip` 需要显式传入。
-- 运行前请确认当前 Python 环境可以导入 `numpy` 和 `pyaubo_sdk`。
-- 生成后需要单独重新编译 `aubo_description` 包。
+### 模型和 SDK
 
-## 驱动真实机械臂 aubo_i5（修改机器人对应 `robot_ip`、`aubo_type`）
+- 六轴模型通过子模块提供。公开模型版本包含六个未被引用的悬空 mesh 链接，`prepare_description.py` 会清理这些链接。运行后 Git 会显示子模块内的本地删除。
+- CMake 按架构下载 C++ SDK `0.27.1-rc.4`，支持 Linux aarch64 与 x86_64。离线构建可将 `AUBO_SDK_ROOT` 指向预先解压的 SDK 根目录。
+- `use_fake_hardware:=true` 通过 `mock_components/GenericSystem` 运行控制器和轨迹 action。
 
-终端 1：
+## 快速启动（aubo_i5）
 
 ```bash
-cd <your_ros2_ws>
-source /opt/ros/jazzy/setup.bash
+# 两个终端分别加载工作区环境，再各运行一条 launch 命令
 source install/setup.bash
-ros2 launch aubo_ros2_driver aubo_control.launch.py aubo_type:=aubo_i5 robot_ip:=192.168.127.128 \
+ros2 launch aubo_ros2_driver aubo_control.launch.py aubo_type:=aubo_i5 robot_ip:=192.168.3.100 \
   use_fake_hardware:=false
-```
-
-终端 2：
-
-```bash
-cd <your_ros2_ws>
-source /opt/ros/jazzy/setup.bash
-source install/setup.bash
 ros2 launch aubo_moveit_config aubo_moveit.launch.py aubo_type:=aubo_i5
 ```
 
-在 ROS 2 Jazzy 下，`aubo_moveit.launch.py` 已完成基础适配，可直接用于 RViz + MoveIt 联调。`launch_rviz` 默认为 `true`。
+在 ROS 2 Jazzy 下，`aubo_moveit.launch.py` 可直接用于 RViz + MoveIt 联调。`launch_rviz` 默认为 `true`。
 
-## 驱动真实机械臂 aubo_i5 单点轨迹执行 demo（修改机器人对应 `robot_ip`、`aubo_type`）
+## 文档
 
-终端 1：
-
-```bash
-cd <your_ros2_ws>
-source /opt/ros/jazzy/setup.bash
-source install/setup.bash
-ros2 launch aubo_ros2_driver aubo_control.launch.py aubo_type:=aubo_i5 robot_ip:=192.168.127.128 \
-  use_fake_hardware:=false
-```
-
-终端 2：
-
-```bash
-cd <your_ros2_ws>
-source /opt/ros/jazzy/setup.bash
-source install/setup.bash
-ros2 launch ros_joints_plan joints_plan.launch.py aubo_type:=aubo_i5
-```
-
-在 ROS 2 Jazzy 下，`ros_joints_plan` 的 launch 配置也已同步到当前 MoveIt 适配方案。
-
-## 服务节点驱动真实机械臂（修改机器人对应 `robot_ip`）
-
-```bash
-cd <your_ros2_ws>
-source /opt/ros/jazzy/setup.bash
-source install/setup.bash
-ros2 launch aubo_ros2_driver aubo_client.launch.py robot_ip:=127.0.0.1 log_level:=info
-```
-
-可选参数：
-
-- `port`：TCP 服务端口，默认 `30004`
-- `robot`：机器人前缀，默认 `rob1`
-- `log_level`：日志级别，默认 `info`
-
-## 调用示例
-
-```bash
-cd <your_ros2_ws>
-source /opt/ros/jazzy/setup.bash
-source install/setup.bash
-ros2 service call /jsonrpc_service aubo_msgs/srv/JsonRpc \
-"{cls: 'RobotState', func: 'getTcpPose', params: '[]'}"
-```
-
-## 响应示例
-
-```bash
-requester: making request: aubo_msgs.srv.JsonRpc_Request(cls='RobotState', func='getTcpPose', params='[]')
-
-response:
-aubo_msgs.srv.JsonRpc_Response(result='[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]', error='None')
-```
-
-## 异常响应示例（输入错误类 `RobotStat`）
-
-```bash
-requester: making request: aubo_msgs.srv.JsonRpc_Request(cls='RobotStat', func='getTcpPose', params='[]')
-
-response:
-aubo_msgs.srv.JsonRpc_Response(result='None', error='{"code": -32601, "message": "method not found: rob1.RobotStat.getTcpPose"}')
-```
-
-## aubo_sdk 接口参考文档
-
-[aubo_sdk developer](https://docs.aubo-robotics.cn/arcs_api/index.html)
+- [AUBO A3 七轴单臂](aubo_ros2_driver/docs/a3.md)
+- [驱动文档目录](aubo_ros2_driver/docs/README.md)
+- [机器人模型](aubo_description/README.md)
+- [控制器插件](aubo_controllers/README.md)
+- [MoveIt 与 RViz](aubo_moveit_config/README.md)
+- [关节轨迹演示](ros_joints_plan/README.md)
+- [Gazebo Classic 仿真](aubo_gazebo/README.md)
+- [ROS 消息与服务](aubo_msgs/README.md)
+- [Dashboard 接口定义](aubo_dashboard_msgs/README.md)
+- [变更记录](doc/CHANGELOG.md)
+- [AUBO SDK 接口参考](https://docs.aubo-robotics.cn/arcs_api/index.html)

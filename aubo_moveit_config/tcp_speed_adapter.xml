@@ -1,0 +1,7 @@
+<library path="aubo_tcp_speed_adapter">
+  <class name="aubo_moveit_config/LimitA3TcpSpeed"
+         type="aubo_moveit::LimitA3TcpSpeed"
+         base_class_type="planning_interface::PlanningResponseAdapter">
+    <description>Bounds A3 TCP linear speed and retimes the joint trajectory.</description>
+  </class>
+</library>

@@ -1,0 +1,471 @@
+<?xml version="1.0"?>
+<robot name="aubo_A3">
+<dh_type type="modified"/>
+  <safety_para singularity_consistent="0.02 0.01 10 0.2 0.045 10"/>
+  <friction_coeff value="0.65"/>
+  <link name="base_link">
+    <inertial>
+      <origin
+        xyz="-0.000095 0.000072  0.051816"
+        rpy="0 0 0" />
+      <mass value="1.155" />
+      <inertia
+        ixx="0.001093"
+        ixy="0"
+        ixz="0"
+        iyy="0.001094"
+        iyz="0"
+        izz="0.00093" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/visual/base_link.dae" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/collision/base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link
+    name="link1">
+    <inertial>
+      <origin
+        xyz="0.00561 -4.3E-05 -0.009181"
+        rpy="0 0 0" />
+      <mass
+        value="1.358" />
+      <inertia
+        ixx="0.00178"
+        ixy="-2E-06"
+        ixz="-6.8E-05"
+        iyy="0.001755"
+        iyz="0"
+        izz="0.001396" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/visual/link1.dae" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/collision/link1.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint_link1"
+    type="revolute">
+    <origin
+      xyz="0 0 0.1685"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="link1" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      lower="-3.105"
+      upper="3.105"
+      effort="49"
+      velocity="6.2832" />
+<property inertia="0.42" damping="0" stiffness="0" offset="0" motor_constant="7.065" ratio="100" />
+  </joint>
+  <link
+    name="link2">
+    <inertial>
+      <origin
+        xyz="-2E-06 0.0943 0.000123"
+        rpy="0 0 0" />
+      <mass
+        value="1.148" />
+      <inertia
+        ixx="0.003588"
+        ixy="0"
+        ixz="0"
+        iyy="0.001583"
+        iyz="5E-06"
+        izz="0.003007" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/visual/link2.dae" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/collision/link2.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint_link2"
+    type="revolute">
+    <origin
+      xyz="0 0 0"
+      rpy="1.5708 -1.5708 0" />
+    <parent
+      link="link1" />
+    <child
+      link="link2" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      lower="-3.6633"
+      upper="0.52333"
+      effort="49"
+      velocity="6.283" />
+<property inertia="0.42" damping="0" stiffness="0" offset="0" motor_constant="7.065" ratio="100" />
+  </joint>
+  <link
+    name="link3">
+    <inertial>
+      <origin
+        xyz="-0.0153 0.00515 -0.009459"
+        rpy="0 0 0" />
+      <mass
+        value="0.88291" />
+      <inertia
+        ixx="0.00101"
+        ixy="1.2E-05"
+        ixz="0.000106"
+        iyy="0.000996"
+        iyz="-4E-05"
+        izz="0.000698" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/visual/link3.dae" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/collision/link3.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint_link3"
+    type="revolute">
+    <origin
+      xyz="0 0.225 0"
+      rpy="-1.5708 0 0" />
+    <parent
+      link="link2" />
+    <child
+      link="link3" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      lower="-3.105"
+      upper="3.105"
+      effort="13.5"
+      velocity="7.3304" />
+<property inertia="0.16" damping="0" stiffness="0" offset="0" motor_constant="6.25" ratio="100" />
+  </joint>
+  <link
+    name="link4">
+    <inertial>
+      <origin
+        xyz="0.0151 0.0783 -2.3E-05"
+        rpy="0 0 0" />
+      <mass
+        value="0.840656" />
+      <inertia
+        ixx="0.001779"
+        ixy="-0.000147"
+        ixz="-1E-06"
+        iyy="0.00083"
+        iyz="-7E-06"
+        izz="0.001536" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/visual/link4.dae" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/collision/link4.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint_link4"
+    type="revolute">
+    <origin
+      xyz="-0.018 0 0"
+      rpy="1.5708 0 0" />
+    <parent
+      link="link3" />
+    <child
+      link="link4" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      lower="-1.0467"
+      upper="2.5294"
+      effort="13.5"
+      velocity="7.3304" />
+<property inertia="0.16" damping="0" stiffness="0" offset="0" motor_constant="6.25" ratio="100" />
+  </joint>
+  <link
+    name="link5">
+    <inertial>
+      <origin
+        xyz="-0.000265 0.00284 -0.089631"
+        rpy="0 0 0" />
+      <mass
+        value="0.790828" />
+      <inertia
+        ixx="0.001274"
+        ixy="1E-05"
+        ixz="5E-06"
+        iyy="0.001045"
+        iyz="0"
+        izz="0.000776" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/visual/link5.dae" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/collision/link5.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint_link5"
+    type="revolute">
+    <origin
+      xyz="0.018 0.2678 0"
+      rpy="-1.5708 0 0" />
+    <parent
+      link="link4" />
+    <child
+      link="link5" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      lower="-3.105"
+      upper="3.105"
+      effort="7.3"
+      velocity="7.3304" />
+<property inertia="0.11" damping="0" stiffness="0" offset="0" motor_constant="7.5" ratio="100" />
+  </joint>
+  <link
+    name="link6">
+    <inertial>
+      <origin
+        xyz="8.5E-05 0.00713 1.9E-05"
+        rpy="0 0 0" />
+      <mass
+        value="0.540802" />
+      <inertia
+        ixx="0.000314"
+        ixy="2E-06"
+        ixz="1E-06"
+        iyy="0.000237"
+        iyz="-2E-06"
+        izz="0.000305" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/visual/link6.dae" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/collision/link6.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint_link6"
+    type="revolute">
+    <origin
+      xyz="0 0 0"
+      rpy="1.5708 -1.5708 0" />
+    <parent
+      link="link5" />
+    <child
+      link="link6" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      lower="-1.0467"
+      upper="1.0467"
+      effort="7.3"
+      velocity="7.3304" />
+<property inertia="0.11" damping="0" stiffness="0" offset="0" motor_constant="7.5" ratio="100" />
+  </joint>
+  <link
+    name="link7">
+    <inertial>
+      <origin
+        xyz="3.5E-05 -0.0838 0.008305"
+        rpy="0 0 0" />
+      <mass
+        value="0.327972" />
+      <inertia
+        ixx="0.000627"
+        ixy="0"
+        ixz="0"
+        iyy="0.000296"
+        iyz="-0.000167"
+        izz="0.000561" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/visual/link7.dae" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://aubo_ros2_driver/meshes/aubo_A3/collision/link7.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="joint_link7"
+    type="revolute">
+    <origin
+      xyz="0 0 0"
+      rpy="1.5708 -1.5708 0" />
+    <parent
+      link="link6" />
+    <child
+      link="link7" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      lower="-1.57"
+      upper="1.57"
+      effort="7.3"
+      velocity="7.3304" />
+<property inertia="0.11" damping="0" stiffness="0" offset="0" motor_constant="7.5" ratio="100" />
+  </joint>
+
+  <link name="flange"/>
+  <joint name="flange" type="fixed">
+    <origin xyz="0 -0.136 0" rpy="1.5707963267948966 0 0"/>
+    <parent link="link7"/>
+    <child link="flange"/>
+  </joint>
+
+  <link name="world" />
+  <joint name="world_joint" type="fixed">
+    <parent link="world" />
+    <child link = "base_link" />
+    <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+  </joint>
+</robot>

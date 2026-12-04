@@ -1,13 +1,4 @@
-# This data structure contains the MasterboardData structure
-# used by the Universal Robots controller
-#
-# MasterboardData is part of the data structure being send on the 
-# secondary client communications interface
-# 
-# This data structure is send at 10 Hz on TCP port 30002
-# 
-# Documentation can be found on the Universal Robots Support site, article
-# number 16496.
+# Compatibility message for controller board IO, power, and safety data.
 
 uint32 digital_input_bits
 uint32 digital_output_bits
