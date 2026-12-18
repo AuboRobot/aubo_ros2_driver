@@ -1,10 +1,19 @@
 import sys
 import unittest
+import yaml
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aubo_ros2_driver.control_profile import resolve_update_rate, resolve_servo_period
 
 class Profiles(unittest.TestCase):
+    def test_default_controller_period_matches_servo_execution_time(self):
+        path = Path(__file__).resolve().parents[1] / 'config' / 'aubo_controllers.yaml'
+        config = yaml.safe_load(path.read_text())
+        configured = config['controller_manager']['ros__parameters']['update_rate']
+        rate = resolve_update_rate('aubo_i10', 'auto', '', configured)
+        self.assertEqual(rate, 100)
+        self.assertAlmostEqual(1.0 / rate, resolve_servo_period('0.01', rate))
+
     def test_auto_preserves_yaml_for_es_and_calibrated(self):
         for model in ('aubo_ES3','aubo_ES5','aubo_ES3_calibrated'):
             self.assertEqual(resolve_update_rate(model,'auto','',200),200)
