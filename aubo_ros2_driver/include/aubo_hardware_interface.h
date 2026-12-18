@@ -10,7 +10,9 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -100,6 +102,13 @@ public:
 private:
     friend class AuboHardwareInterfaceRecoveryTest;
     void disconnectClients();
+    bool stationaryFeedback() const;  // Caller holds rtde_mtx_.
+    void startFreedriveMonitor();
+    void recordFreedrive(bool enabled, std::chrono::steady_clock::time_point sampled,
+                         std::optional<bool> pendant_enabled = std::nullopt);
+    void recordToolButton(bool pressed, std::chrono::steady_clock::time_point now);  // rtde_mtx_
+    bool freedriveBlocked() const;  // Caller holds rtde_mtx_.
+    void checkModeAfterRejection();
     void pauseServoSession();
     int retryServoSession(const char *reason);
     int processServoResult(int result, std::int64_t now_ns);
@@ -134,6 +143,7 @@ private:
     std::chrono::steady_clock::time_point servo_recovery_since_{};
     ServoReturnPolicy servo_return_policy_;
     std::chrono::steady_clock::time_point last_motion_feedback_{};
+    std::chrono::steady_clock::time_point last_status_feedback_{};
     std::chrono::steady_clock::time_point last_servo_attempt_{};
     std::chrono::steady_clock::time_point last_servo_report_{};
     std::vector<double> servo_target_{std::vector<double>(6, 0.0)};
@@ -153,6 +163,25 @@ private:
     std::atomic<bool> position_controller_running_{ false };
     std::atomic<bool> velocity_controller_running_{ false };
     std::atomic<bool> handguide_mode_active_{ false };
+    std::thread freedrive_monitor_;
+    std::atomic<bool> monitor_running_{false};
+    // Cabinet observations are separate from ROS handguide commands.
+    // Protected by rtde_mtx_; only the cyclic thread updates exported states.
+    bool cabinet_freedrive_{false};
+    bool freedrive_rearm_{false};
+    double jtc_hold_ack_{0.0};
+    enum class RearmSource { Manual, Flange, Pendant };
+    RearmSource rearm_source_{RearmSource::Manual};
+    std::optional<bool> pendant_pressed_;
+    std::chrono::steady_clock::time_point pendant_press_{};
+    std::chrono::steady_clock::time_point pendant_release_{};
+    std::chrono::steady_clock::time_point button_pressed_{};
+    std::chrono::steady_clock::time_point button_released_{};
+    std::chrono::steady_clock::time_point freedrive_entry_{};
+    std::chrono::steady_clock::time_point mode_sample_{};
+    std::chrono::steady_clock::time_point mode_check_after_{};
+    std::chrono::steady_clock::time_point freedrive_exit_{};
+    std::chrono::steady_clock::time_point stationary_since_{};
     std::atomic<bool> joint_forward_controller_running_;
     std::atomic<bool> cartesian_forward_controller_running_;
     std::atomic<bool> twist_controller_running_;
