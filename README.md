@@ -240,7 +240,7 @@ source install/setup.bash
 
 ## 控制频率与伺服周期
 
-这些参数适用于全系列。`auto` 不按型号名切换频率。
+这些参数适用于全系列。`auto` 不按型号名切换频率。默认的 `aubo_controllers.yaml` 使用 100 Hz，使控制周期与默认的 `servo_period=0.01` 一致。要恢复原来的 200 Hz 配置，请使用 `controller_profile:=legacy`。
 
 | 参数 | 默认值 | 行为 |
 | --- | --- | --- |
