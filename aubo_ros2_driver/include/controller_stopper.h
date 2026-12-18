@@ -29,7 +29,6 @@ private:
     void robotManageStateCallback(
         const aubo_msgs::msg::RobotManageState::ConstSharedPtr message);
     void findAndStopMotionControllers();
-    void restartStoppedControllers();
     bool claimsMotionInterface(
         const controller_manager_msgs::msg::ControllerState &controller) const;
 
@@ -48,7 +47,6 @@ private:
         controller_list_client_;
     rclcpp::Client<controller_manager_msgs::srv::SwitchController>::SharedPtr
         controller_switch_client_;
-    std::vector<std::string> stopped_controllers_;
     bool handguide_enabled_{ false };
 
     rclcpp::Client<aubo_msgs::srv::JsonRpc>::SharedPtr jsonrpc_client_;

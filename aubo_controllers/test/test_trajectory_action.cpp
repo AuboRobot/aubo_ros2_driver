@@ -9,11 +9,14 @@ namespace aubo_driver {
 class TrajectoryActionTest : public ::testing::Test {
 protected:
     using Action = control_msgs::action::FollowJointTrajectory;
-    AuboJointTrajectoryController controller;
+    struct TestController : AuboJointTrajectoryController {
+        using AuboJointTrajectoryController::topic_callback;
+    } controller;
     rclcpp::executors::SingleThreadedExecutor executor;
     rclcpp::Node::SharedPtr client_node;
     rclcpp_action::Client<Action>::SharedPtr client;
     double position = 0, velocity = 0, command = 0, execution_state = 0;
+    double hold_ack = 0, handguide = 0;
     std::vector<hardware_interface::StateInterface> states;
     std::vector<hardware_interface::CommandInterface> commands;
     static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
@@ -30,11 +33,13 @@ protected:
             rclcpp::Parameter("constraints.goal_time", 0.1)});
         ASSERT_EQ(controller.init("test_trajectory", "", options), controller_interface::return_type::OK);
         ASSERT_EQ(controller.configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
-        states.reserve(3);
+        states.reserve(4);
         states.emplace_back("joint", "position", &position);
         states.emplace_back("joint", "velocity", &velocity);
         states.emplace_back("motion_status", "execution_state", &execution_state);
+        states.emplace_back("robot_manage", "get_handguide_enabled", &handguide);
         commands.emplace_back("joint", "position", &command);
+        commands.emplace_back("motion_status", "jtc_hold_ack", &hold_ack);
         std::vector<hardware_interface::LoanedStateInterface> loaned_states;
         std::vector<hardware_interface::LoanedCommandInterface> loaned_commands;
         for (auto &state : states) loaned_states.emplace_back(state);
@@ -94,6 +99,49 @@ protected:
     }
 };
 TEST_F(TrajectoryActionTest, ReadyGoalSucceeds) { runGoal(0, rclcpp_action::ResultCode::SUCCEEDED); }
+TEST_F(TrajectoryActionTest, HandguideDiscardsTopicTrajectoryBeforeAndDuringPause) {
+    auto tick = [&]() {
+        controller.update(controller.get_node()->now(), rclcpp::Duration::from_seconds(.01));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+    auto send = [&](double target) {
+        auto msg = std::make_shared<trajectory_msgs::msg::JointTrajectory>();
+        msg->joint_names = {"joint"};
+        msg->points.resize(1);
+        msg->points[0].positions = {target};
+        msg->points[0].time_from_start = rclcpp::Duration::from_seconds(.15);
+        controller.topic_callback(msg);
+    };
+    tick();
+    send(1.0);
+    tick();
+    tick();
+    ASSERT_GT(command, 0.0);
+    execution_state = handguide = 1.0;
+    position = .45;
+    tick();
+    send(-1.0);
+    tick();
+    send(.85);  // Arrived between the last hold and the first ready update.
+    execution_state = handguide = 0.0;
+    for (int i = 0; i < 35; ++i) {
+        tick();
+        EXPECT_DOUBLE_EQ(command, position);
+    }
+}
+TEST_F(TrajectoryActionTest, HandguideHoldsNewPoseAndDiscardsQueuedGoal) {
+    handguide = 1;
+    runGoal(1, rclcpp_action::ResultCode::ABORTED, false, 1.0);
+    position = .45;
+    controller.update(controller.get_node()->now(), rclcpp::Duration::from_seconds(.01));
+    EXPECT_DOUBLE_EQ(command, position);
+    EXPECT_DOUBLE_EQ(hold_ack, 1.0);
+    handguide = 0;
+    runGoal(0, rclcpp_action::ResultCode::ABORTED, false, -1.0);
+    EXPECT_DOUBLE_EQ(command, position);
+    EXPECT_DOUBLE_EQ(hold_ack, 0.0);
+    runGoal(0, rclcpp_action::ResultCode::SUCCEEDED, false, position);
+}
 TEST_F(TrajectoryActionTest, SafetyPauseAbortsAndAllowsNewGoalAfterRecovery) {
     runGoal(1, rclcpp_action::ResultCode::ABORTED);
     runGoal(0, rclcpp_action::ResultCode::SUCCEEDED);
@@ -112,6 +160,7 @@ TEST_F(TrajectoryActionTest, MissingHardwareStatusPreventsActivation) {
     loaned_states.emplace_back(states[0]);
     loaned_states.emplace_back(states[1]);
     loaned_commands.emplace_back(commands[0]);
+    loaned_commands.emplace_back(commands[1]);
     controller.assign_interfaces(std::move(loaned_commands), std::move(loaned_states));
     EXPECT_EQ(controller.on_activate(rclcpp_lifecycle::State()), controller_interface::CallbackReturn::ERROR);
 }

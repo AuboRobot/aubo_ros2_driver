@@ -18,6 +18,15 @@ AuboHardwareInterface::~AuboHardwareInterface()
     disconnectClients();
 }
 
+static std::shared_ptr<RpcClient> openRpc(const std::string &ip, int timeout_ms)
+{
+    auto client = std::make_shared<RpcClient>();
+    client->setRequestTimeout(timeout_ms);
+    client->connect(ip, 30004);
+    client->login("aubo", "123456");
+    return client;
+}
+
 bool AuboHardwareInterface::connectRpcClient()
 {
     if (rpc_client_ && !robot_name_.empty()) {
@@ -25,11 +34,8 @@ bool AuboHardwareInterface::connectRpcClient()
     }
 
     try {
-        rpc_client_ = std::make_shared<RpcClient>();
-        rpc_client_->setRequestTimeout(1000);
-        rpc_client_->connect(robot_ip_, 30004);
-        rpc_client_->login("aubo", "123456");
-        robot_name_ = rpc_client_->getRobotNames().front();
+        rpc_client_ = openRpc(robot_ip_, 1000);
+        robot_name_ = rpc_client_->getRobotNames().at(0);
     } catch (const std::exception &e) {
         RCLCPP_ERROR(rclcpp::get_logger("AuboHardwareInterface"),
                      "Failed to connect RPC client to %s: %s",
@@ -40,6 +46,150 @@ bool AuboHardwareInterface::connectRpcClient()
     }
 
     return true;
+}
+
+void AuboHardwareInterface::startFreedriveMonitor()
+{
+    // Never queue a status RPC ahead of servoJoint on the motion connection.
+    auto client = openRpc(robot_ip_, 250);
+    auto robot = client->getRobotInterface(robot_name_);
+    if (!robot) throw std::runtime_error("No robot interface for Freedrive monitor");
+    auto manage = robot->getRobotManage();
+    if (!manage) throw std::runtime_error("No RobotManage for Freedrive monitor");
+    auto poll = [this, manage, state = robot->getRobotState()]() {
+        std::optional<bool> pendant_enabled;
+        try {
+            if (state) pendant_enabled = state->isTeachPendantEnabled();
+        } catch (const std::exception &e) {
+            RCLCPP_WARN(rclcpp::get_logger("AuboHardwareInterface"),
+                        "Teach pendant status unavailable: %s", e.what());
+        }
+        const auto sampled = std::chrono::steady_clock::now();
+        recordFreedrive(manage->isFreedriveEnabled(), sampled, pendant_enabled);
+    };
+    poll();
+    monitor_running_ = true;
+    freedrive_monitor_ = std::thread([this, client, poll]() {
+        while (monitor_running_) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if (!monitor_running_) break;
+            try {
+                poll();
+            } catch (const std::exception &e) {
+                // A failed read is never evidence that manual control ended.
+                {
+                    std::lock_guard<std::mutex> lock(rtde_mtx_);
+                    rearm_source_ = RearmSource::Manual;
+                    pendant_pressed_.reset();
+                    pendant_press_ = {};
+                    button_pressed_ = {};
+                }
+                RCLCPP_WARN(rclcpp::get_logger("AuboHardwareInterface"),
+                            "Freedrive status unavailable: %s", e.what());
+            }
+        }
+        try { client->logout(); } catch (...) {}
+    });
+}
+
+void AuboHardwareInterface::recordToolButton(
+    bool pressed, std::chrono::steady_clock::time_point now)
+{
+    // Require a real edge, not a held button on startup or after a data gap.
+    if (last_status_feedback_ == std::chrono::steady_clock::time_point{} ||
+        now - last_status_feedback_ >= std::chrono::milliseconds(100)) {
+        button_pressed_ = {};
+        rearm_source_ = RearmSource::Manual;
+    } else if (pressed != tool_button_status_) {
+        if (pressed) {
+            // A second flange press can arrive before the 100 ms settling window ends.
+            if (freedrive_rearm_) {
+                stationary_since_ = {};
+                if (rearm_source_ != RearmSource::Flange || cabinet_freedrive_ ||
+                    button_released_ <= freedrive_entry_ || now <= button_released_ ||
+                    std::chrono::abs(button_released_ - freedrive_exit_) >= std::chrono::milliseconds(250) ||
+                    now - freedrive_exit_ >= std::chrono::milliseconds(100))
+                    rearm_source_ = RearmSource::Manual;
+            }
+            button_pressed_ = now;
+            button_released_ = {};
+        } else {
+            // A pulse without a corresponding cabinet entry is not a confirmed cycle.
+            if (freedrive_rearm_ && !cabinet_freedrive_ && button_pressed_ > freedrive_exit_)
+                rearm_source_ = RearmSource::Manual;
+            button_released_ = now;
+        }
+    }
+    tool_button_status_ = pressed;
+}
+
+void AuboHardwareInterface::recordFreedrive(
+    bool enabled, std::chrono::steady_clock::time_point sampled, std::optional<bool> pendant_enabled)
+{
+    std::lock_guard<std::mutex> lock(rtde_mtx_);
+    const auto now = std::chrono::steady_clock::now();
+    // SDK 0.26: isTeachPendantEnabled() returns false while the 3PE is pressed.
+    // A missing sample or an initially held switch is not a press edge.
+    if (!pendant_enabled || now - mode_sample_ >= std::chrono::milliseconds(250)) {
+        pendant_pressed_.reset();
+        pendant_press_ = {};
+        if (rearm_source_ == RearmSource::Pendant) rearm_source_ = RearmSource::Manual;
+    }
+    if (pendant_enabled) {
+        const bool pressed = !*pendant_enabled;
+        if (pendant_pressed_ && pressed != *pendant_pressed_) {
+            if (pressed) {
+                pendant_press_ = now;
+                pendant_release_ = {};
+                if (freedrive_rearm_) rearm_source_ = RearmSource::Manual;
+            } else {
+                pendant_release_ = now;
+            }
+        }
+        pendant_pressed_ = pressed;
+    }
+    mode_sample_ = sampled;
+    if (enabled == cabinet_freedrive_) return;
+    if (enabled) {
+        const bool repeat_flange = rearm_source_ == RearmSource::Flange &&
+            button_pressed_ > freedrive_exit_ && pendant_enabled.value_or(false);
+        freedrive_entry_ = now;
+        rearm_source_ = RearmSource::Manual;
+        if (position_controller_running_ && !handguide_mode_active_) {
+            if ((!freedrive_rearm_ || repeat_flange) &&
+                tool_button_status_ && !pendant_pressed_.value_or(false) &&
+                button_pressed_ != std::chrono::steady_clock::time_point{} &&
+                now - button_pressed_ < std::chrono::milliseconds(250))
+                rearm_source_ = RearmSource::Flange;
+            if (!freedrive_rearm_ && !tool_button_status_ && pendant_pressed_.value_or(false) &&
+                pendant_press_ != std::chrono::steady_clock::time_point{} &&
+                now - pendant_press_ < std::chrono::seconds(1))
+                rearm_source_ = RearmSource::Pendant;
+        }
+    } else {
+        freedrive_exit_ = now;
+    }
+    cabinet_freedrive_ = enabled;
+    freedrive_rearm_ = true;
+    stationary_since_ = {};
+    RCLCPP_WARN(rclcpp::get_logger("AuboHardwareInterface"),
+                "Cabinet Freedrive %s; rearm: %s", enabled ? "entered" : "exited",
+                rearm_source_ == RearmSource::Pendant ? "pendant" :
+                rearm_source_ == RearmSource::Flange ? "flange" : "manual");
+}
+
+bool AuboHardwareInterface::freedriveBlocked() const
+{
+    return cabinet_freedrive_ || freedrive_rearm_ ||
+        (monitor_running_ && (mode_sample_ <= mode_check_after_ ||
+         std::chrono::steady_clock::now() - mode_sample_ >= std::chrono::milliseconds(250)));
+}
+
+void AuboHardwareInterface::checkModeAfterRejection()
+{
+    // -13 only means "not in Servo". Do not re-enter on a pre-rejection sample.
+    std::lock_guard<std::mutex> lock(rtde_mtx_);
+    mode_check_after_ = std::chrono::steady_clock::now();
 }
 
 bool AuboHardwareInterface::connectRtdeClient()
@@ -494,6 +644,14 @@ hardware_interface::CallbackReturn AuboHardwareInterface::on_configure(
     return hardware_interface::CallbackReturn::ERROR;
 }
 
+bool AuboHardwareInterface::stationaryFeedback() const
+{
+    return last_motion_feedback_ != std::chrono::steady_clock::time_point{} &&
+        std::chrono::steady_clock::now() - last_motion_feedback_ < std::chrono::milliseconds(100) &&
+        std::all_of(joint_velocity_.begin(), joint_velocity_.end(),
+                    [](double v) { return std::abs(v) < 0.02; });
+}
+
 hardware_interface::CallbackReturn AuboHardwareInterface::on_activate(
     const rclcpp_lifecycle::State &previous_state)
 {
@@ -501,6 +659,7 @@ hardware_interface::CallbackReturn AuboHardwareInterface::on_activate(
                 "Starting ...please wait...");
     try {
         if (!OnActive()) return hardware_interface::CallbackReturn::ERROR;
+        startFreedriveMonitor();
     } catch (const std::exception &e) {
         RCLCPP_ERROR(rclcpp::get_logger("AuboHardwareInterface"),
             "Hardware activation failed: %s", e.what());
@@ -514,11 +673,7 @@ hardware_interface::CallbackReturn AuboHardwareInterface::on_activate(
     while (std::chrono::steady_clock::now() < deadline) {
         {
             std::lock_guard<std::mutex> lock(rtde_mtx_);
-            ready = last_motion_feedback_.time_since_epoch().count() != 0 &&
-                std::chrono::steady_clock::now() - last_motion_feedback_ <
-                    std::chrono::milliseconds(100) &&
-                std::all_of(joint_velocity_.begin(), joint_velocity_.end(),
-                    [](double v) { return std::isfinite(v) && std::abs(v) < 0.02; });
+            ready = stationaryFeedback();
         }
         if (ready) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -536,11 +691,7 @@ hardware_interface::CallbackReturn AuboHardwareInterface::on_activate(
     }
     {
         std::lock_guard<std::mutex> lock(rtde_mtx_);
-        ready = last_motion_feedback_.time_since_epoch().count() != 0 &&
-            std::chrono::steady_clock::now() - last_motion_feedback_ <
-                std::chrono::milliseconds(100) &&
-            std::all_of(joint_velocity_.begin(), joint_velocity_.end(),
-                [](double v) { return std::isfinite(v) && std::abs(v) < 0.02; });
+        ready = stationaryFeedback() && !freedriveBlocked();
         if (ready) std::copy(actual_q_.begin(), actual_q_.end(), aubo_position_commands_.begin());
     }
     if (!ready) {
@@ -548,7 +699,7 @@ hardware_interface::CallbackReturn AuboHardwareInterface::on_activate(
         return hardware_interface::CallbackReturn::ERROR;
     }
     servo_fault_latched_ = false;
-    motion_execution_state_ = 0.0;
+    motion_execution_state_ = 1.0;
     safety_return_pause_ = false;
     motion_command_paused_ = false;
     servo_recovery_since_ = {};
@@ -558,6 +709,7 @@ hardware_interface::CallbackReturn AuboHardwareInterface::on_activate(
     last_servo_attempt_ = {};
     last_servo_report_ = {};
     readActualQ();
+    refreshMotionStatus();
 
     std::fill(aubo_velocity_commands_.begin(), aubo_velocity_commands_.end(), 0.0);
     return hardware_interface::CallbackReturn::SUCCESS;
@@ -692,6 +844,7 @@ std::vector<hardware_interface::CommandInterface>
 AuboHardwareInterface::export_command_interfaces()
 {
     std::vector<hardware_interface::CommandInterface> command_interfaces;
+    command_interfaces.emplace_back("motion_status", "jtc_hold_ack", &jtc_hold_ack_);
     auto export_indexed_command = [&command_interfaces](
                                       const std::string &component_name,
                                       const std::string &interface_prefix,
@@ -796,6 +949,14 @@ AuboHardwareInterface::prepare_command_mode_switch(
         has_joint_interface(stop_interfaces, hardware_interface::HW_IF_POSITION);
     const bool stop_velocity =
         has_joint_interface(stop_interfaces, hardware_interface::HW_IF_VELOCITY);
+    if (start_position || start_velocity) {
+        std::lock_guard<std::mutex> lock(rtde_mtx_);
+        if (freedriveBlocked() || handguide_mode_active_.load()) {
+            RCLCPP_WARN(rclcpp::get_logger("AuboHardwareInterface"),
+                        "Cannot start arm controller during Freedrive or pending rearm");
+            return hardware_interface::return_type::ERROR;
+        }
+    }
 
     bool position_running = position_controller_running_.load();
     bool velocity_running = velocity_controller_running_.load();
@@ -888,23 +1049,22 @@ hardware_interface::return_type AuboHardwareInterface::write(
     if (servo_fault_latched_) return hardware_interface::return_type::ERROR;
     checkAsyncSdkCommands();
 
-    if (handguide_mode_active_.load()) {
-        motion_execution_state_ = 1.0;
-        return hardware_interface::return_type::OK;
-    }
-
     const bool velocity_controller_running =
         velocity_controller_running_.load();
     const bool position_controller_running =
         position_controller_running_.load();
     const bool motion_controller_running =
         velocity_controller_running || position_controller_running;
+    const bool holding = std::exchange(jtc_hold_ack_, 0.0) == 1.0;
 
     RobotModeType robot_mode;
     SafetyModeType safety_mode;
     bool feedback_fresh;
     bool feedback_failed;
     bool awaiting_safety_feedback;
+    bool manual_block;
+    bool mode_failed;
+    bool confirmed_manual;
     {
         std::lock_guard<std::mutex> lock(rtde_mtx_);
         robot_mode = robot_mode_;
@@ -917,9 +1077,54 @@ hardware_interface::return_type AuboHardwareInterface::write(
         feedback_fresh = last_motion_feedback_.time_since_epoch().count() != 0 &&
             std::chrono::steady_clock::now() - last_motion_feedback_ <
                 std::chrono::milliseconds(100);
+        const auto mode_age = std::chrono::steady_clock::now() - mode_sample_;
+        mode_failed = monitor_running_ && mode_age >= std::chrono::seconds(1);
+        confirmed_manual = cabinet_freedrive_ || handguide_mode_active_.load();
+        if (freedrive_rearm_) {
+            const bool safe = safety_mode == SafetyModeType::Normal ||
+                              safety_mode == SafetyModeType::ReducedMode;
+            if (!safe || !feedback_fresh || handguide_mode_active_ || safety_return_pause_ ||
+                mode_age >= std::chrono::milliseconds(250) ||
+                std::chrono::steady_clock::now() - last_status_feedback_ >= std::chrono::milliseconds(100))
+                rearm_source_ = RearmSource::Manual;
+            const auto released = rearm_source_ == RearmSource::Pendant ?
+                pendant_release_ : button_released_;
+            const bool resume_jtc = rearm_source_ != RearmSource::Manual &&
+                position_controller_running && holding && !velocity_controller_running &&
+                !tool_button_status_ && !pendant_pressed_.value_or(false) &&
+                released > freedrive_entry_ &&
+                std::chrono::abs(released - freedrive_exit_) < std::chrono::milliseconds(250) &&
+                last_status_feedback_ > freedrive_exit_ && mode_sample_ > freedrive_exit_;
+            const bool stationary = !confirmed_manual && (!motion_controller_running || resume_jtc) &&
+                stationaryFeedback() && last_motion_feedback_ > freedrive_exit_ &&
+                mode_sample_ > mode_check_after_ && mode_age < std::chrono::milliseconds(250) &&
+                robot_mode == RobotModeType::Running && safe;
+            if (!stationary) {
+                stationary_since_ = {};
+            } else if (stationary_since_ == std::chrono::steady_clock::time_point{}) {
+                stationary_since_ = last_motion_feedback_;
+            } else if (last_motion_feedback_ - stationary_since_ >= std::chrono::milliseconds(100)) {
+                freedrive_rearm_ = false;
+                rearm_source_ = RearmSource::Manual;
+                std::copy_n(actual_q_.begin(), aubo_position_commands_.size(),
+                            aubo_position_commands_.begin());
+                aubo_velocity_commands_.fill(0.0);
+                RCLCPP_INFO(rclcpp::get_logger("AuboHardwareInterface"),
+                            "Freedrive recovery complete; %s", resume_jtc ?
+                            "JTC resumed at measured pose" : "arm controller may be activated");
+            }
+        }
+        manual_block = confirmed_manual || freedriveBlocked();
     }
     if (position_controller_running && feedback_failed)
         return latchServoFault("RTDE motion feedback missing for at least 1 s");
+    if (motion_controller_running && mode_failed)
+        return latchServoFault("Freedrive status missing for at least 1 s");
+    if (manual_block) {
+        pauseServoSession();
+        if (confirmed_manual) servo_recovery_since_ = {};
+        return hardware_interface::return_type::OK;
+    }
     if (awaiting_safety_feedback || (position_controller_running && !feedback_fresh) || robot_mode != RobotModeType::Running ||
         (safety_mode != SafetyModeType::Normal &&
          safety_mode != SafetyModeType::ReducedMode)) {
@@ -995,12 +1200,13 @@ void AuboHardwareInterface::refreshMotionStatus()
     // next controller update. Preserve the fault state despite that cleanup.
     if (servo_fault_latched_ || motion_execution_state_ == 2.0) return;
     std::lock_guard<std::mutex> lock(rtde_mtx_);
+    handguide_enabled_state_ = (cabinet_freedrive_ || handguide_mode_active_.load()) ? 1.0 : 0.0;
     const bool fresh = last_motion_feedback_.time_since_epoch().count() != 0 &&
         std::chrono::steady_clock::now() - last_motion_feedback_ < std::chrono::milliseconds(100);
     const bool ready = robot_mode_ == RobotModeType::Running &&
         (safety_mode_ == SafetyModeType::Normal || safety_mode_ == SafetyModeType::ReducedMode);
     motion_execution_state_ = (!fresh || !ready || motion_command_paused_ ||
-        safety_return_pause_ || handguide_mode_active_.load()) ? 1.0 : 0.0;
+        safety_return_pause_ || handguide_mode_active_.load() || freedriveBlocked()) ? 1.0 : 0.0;
 }
 
 int AuboHardwareInterface::processServoResult(int result, std::int64_t now_ns)
@@ -1228,7 +1434,10 @@ int AuboHardwareInterface::Servoj(
     const std::array<double, 6> joint_position_command)
 {
     const int mode_result = startServoMode();
-    if (mode_result < 0) return retryServoSession("servo mode entry failed");
+    if (mode_result < 0) {
+        checkModeAfterRejection();
+        return retryServoSession("servo mode entry failed");
+    }
     if (mode_result > 0) return 0; // Entry pending; no trajectory point queued.
 
     if (!std::all_of(joint_position_command.begin(), joint_position_command.end(),
@@ -1250,7 +1459,10 @@ int AuboHardwareInterface::Servoj(
     const double rpc_ms = std::chrono::duration<double, std::milli>(end - begin).count();
     // A rejected session can follow a recoverable safety stop or mode exit.
     // Re-enter only on a later cycle, after write() checks fresh ready feedback.
-    if (result == -13) return retryServoSession("servo session rejected (-13)");
+    if (result == -13) {
+        checkModeAfterRejection();
+        return retryServoSession("servo session rejected (-13)");
+    }
     const bool ok = processServoResult(result,
         std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count()) == 0;
     if (ServoReturnPolicy::requiresSafetyPause(result)) return 0;
@@ -1794,7 +2006,9 @@ void AuboHardwareInterface::configSubscribe(RtdeClientPtr cli)
         standard_analog_output_values_ = parser.popVectorDouble();
         tool_analog_output_values_ = parser.popVectorDouble();
         actual_payload_ = parser.popPayload();
-        tool_button_status_ = parser.popBool();
+        const auto now = std::chrono::steady_clock::now();
+        recordToolButton(parser.popBool(), now);
+        last_status_feedback_ = now;
         handle_status_ = static_cast<std::uint64_t>(parser.popInt64());
         handle_dev_state_ = static_cast<int>(parser.popHandleStateType());
     }) != 0) throw std::runtime_error("RTDE status subscription failed");
@@ -1802,6 +2016,8 @@ void AuboHardwareInterface::configSubscribe(RtdeClientPtr cli)
 
 void AuboHardwareInterface::disconnectClients()
 {
+    monitor_running_ = false;
+    if (freedrive_monitor_.joinable()) freedrive_monitor_.join();
     try {
         stopServoMode();
     } catch (...) {
@@ -1830,8 +2046,24 @@ void AuboHardwareInterface::disconnectClients()
     position_controller_running_.store(false);
     velocity_controller_running_.store(false);
     motion_command_paused_ = false;
+    handguide_mode_active_ = false;
     std::lock_guard<std::mutex> lock(rtde_mtx_);
+    cabinet_freedrive_ = false;
+    jtc_hold_ack_ = 0.0;
+    rearm_source_ = RearmSource::Manual;
+    pendant_pressed_.reset();
+    pendant_press_ = {};
+    pendant_release_ = {};
+    button_pressed_ = {};
+    button_released_ = {};
+    freedrive_entry_ = {};
+    freedrive_rearm_ = false;
+    mode_sample_ = {};
+    mode_check_after_ = {};
+    freedrive_exit_ = {};
+    stationary_since_ = {};
     last_motion_feedback_ = {};
+    last_status_feedback_ = {};
 }
 
 } // namespace aubo_driver

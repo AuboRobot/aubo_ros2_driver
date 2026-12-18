@@ -5,25 +5,49 @@
 
 namespace aubo_driver {
 controller_interface::InterfaceConfiguration
+AuboJointTrajectoryController::command_interface_configuration() const
+{
+    auto config = JointTrajectoryController::command_interface_configuration();
+    config.names.emplace_back("motion_status/jtc_hold_ack");
+    return config;
+}
+
+controller_interface::InterfaceConfiguration
 AuboJointTrajectoryController::state_interface_configuration() const
 {
     auto config = JointTrajectoryController::state_interface_configuration();
     config.names.emplace_back("motion_status/execution_state");
+    config.names.emplace_back("robot_manage/get_handguide_enabled");
     return config;
 }
 
 controller_interface::CallbackReturn AuboJointTrajectoryController::on_activate(
     const rclcpp_lifecycle::State &state)
 {
-    execution_state_interface_ = nullptr;
-    for (const auto &interface : state_interfaces_) {
-        if (interface.get_name() == "motion_status/execution_state") {
-            execution_state_interface_ = &interface;
+    drain_after_handguide_ = false;
+    hold_ack_ = nullptr;
+    for (auto &interface : command_interfaces_) {
+        if (interface.get_name() == "motion_status/jtc_hold_ack") {
+            hold_ack_ = &interface;
+            hold_ack_->set_value(0.0);
             break;
         }
     }
-    if (!execution_state_interface_) {
-        RCLCPP_ERROR(get_node()->get_logger(), "Missing motion_status/execution_state interface");
+    if (!hold_ack_) {
+        RCLCPP_ERROR(get_node()->get_logger(), "Missing motion_status/jtc_hold_ack interface");
+        return controller_interface::CallbackReturn::ERROR;
+    }
+    execution_state_interface_ = nullptr;
+    handguide_ = nullptr;
+    for (const auto &interface : state_interfaces_) {
+        if (interface.get_name() == "motion_status/execution_state") {
+            execution_state_interface_ = &interface;
+        } else if (interface.get_name() == "robot_manage/get_handguide_enabled") {
+            handguide_ = &interface;
+        }
+    }
+    if (!execution_state_interface_ || !handguide_) {
+        RCLCPP_ERROR(get_node()->get_logger(), "Missing execution state or handguide interface");
         return controller_interface::CallbackReturn::ERROR;
     }
     return JointTrajectoryController::on_activate(state);
@@ -34,7 +58,11 @@ controller_interface::return_type AuboJointTrajectoryController::update(
 {
     if (get_state().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE)
         return controller_interface::return_type::OK;
-    if (execution_state_interface_ && execution_state_interface_->get_value() == 0.0)
+    hold_ack_->set_value(0.0);
+    // Drain commands queued between the last paused update and recovery.
+    const bool ready = execution_state_interface_ && execution_state_interface_->get_value() == 0.0;
+    if (handguide_->get_value() == 1.0) drain_after_handguide_ = true;
+    if (ready && !drain_after_handguide_)
         return JointTrajectoryController::update(time, period);
 
     // Do this before the base controller can declare the last point successful.
@@ -44,7 +72,9 @@ controller_interface::return_type AuboJointTrajectoryController::update(
     if (active_goal) {
         auto result = std::make_shared<FollowJTrajAction::Result>();
         result->error_code = FollowJTrajAction::Result::PATH_TOLERANCE_VIOLATED;
-        result->error_string = execution_state_interface_ &&
+        result->error_string = drain_after_handguide_
+            ? "AUBO handguide interrupted motion; submit a new trajectory after recovery"
+            : execution_state_interface_ &&
             execution_state_interface_->get_value() == 1.0
             ? "AUBO motion paused by safety state or unavailable feedback; submit a new trajectory after recovery"
             : "AUBO hardware execution fault or invalid motion status";
@@ -59,7 +89,14 @@ controller_interface::return_type AuboJointTrajectoryController::update(
     // installing it. It will be aborted by the next blocked update if needed.
     if (!rt_has_pending_goal_) {
         // Reuse the preallocated buffers while blocked; reset() reallocates.
-        traj_msg_external_point_ptr_.initRT(set_hold_position());
+        auto hold = set_hold_position();
+        auto &point = hold->points.front();
+        std::fill(point.velocities.begin(), point.velocities.end(), 0.0);
+        std::fill(point.accelerations.begin(), point.accelerations.end(), 0.0);
+        traj_msg_external_point_ptr_.writeFromNonRT(hold);
+        if (ready) drain_after_handguide_ = false;
+        if (!active_goal && !ready && execution_state_interface_->get_value() == 1.0)
+            hold_ack_->set_value(1.0);
     }
     for (std::size_t i = 0; i < dof_; ++i) {
         if (has_position_command_interface_)

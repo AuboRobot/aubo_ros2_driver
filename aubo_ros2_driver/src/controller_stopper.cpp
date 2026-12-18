@@ -194,13 +194,6 @@ void ControllerStopper::rememberActiveControllers()
                     restore_controllers_.push_back(controller.name);
                 }
             }
-            for (const auto &name : stopped_controllers_) {
-                if (std::find(restore_controllers_.begin(),
-                              restore_controllers_.end(),
-                              name) == restore_controllers_.end()) {
-                    restore_controllers_.push_back(name);
-                }
-            }
             finishPoll();
         });
 }
@@ -317,7 +310,7 @@ void ControllerStopper::robotManageStateCallback(
     if (message->handguide_enabled && !handguide_enabled_) {
         findAndStopMotionControllers();
     } else if (!message->handguide_enabled && handguide_enabled_) {
-        restartStoppedControllers();
+        RCLCPP_INFO(node_->get_logger(), "Handguide ended; check arm controller readiness");
     }
     handguide_enabled_ = message->handguide_enabled;
 }
@@ -338,21 +331,23 @@ void ControllerStopper::findAndStopMotionControllers()
         [this](rclcpp::Client<
                controller_manager_msgs::srv::ListControllers>::SharedFuture
                    future) {
-            stopped_controllers_.clear();
+            std::vector<std::string> stopped_controllers;
             for (const auto &controller : future.get()->controller) {
+                // Guarded JTC aborts its goal and acknowledges hold directly to HW.
                 if (controller.state == "active" &&
+                    controller.type != "aubo_controllers/AuboJointTrajectoryController" &&
                     claimsMotionInterface(controller)) {
-                    stopped_controllers_.push_back(controller.name);
+                    stopped_controllers.push_back(controller.name);
                 }
             }
 
-            if (stopped_controllers_.empty()) {
+            if (stopped_controllers.empty()) {
                 return;
             }
 
             auto switch_request = std::make_shared<
                 controller_manager_msgs::srv::SwitchController::Request>();
-            switch_request->deactivate_controllers = stopped_controllers_;
+            switch_request->deactivate_controllers = stopped_controllers;
             switch_request->strictness =
                 controller_manager_msgs::srv::SwitchController::Request::STRICT;
             switch_request->activate_asap = true;
@@ -370,40 +365,6 @@ void ControllerStopper::findAndStopMotionControllers()
                             "handguide mode.");
                     }
                 });
-        });
-}
-
-void ControllerStopper::restartStoppedControllers()
-{
-    if (stopped_controllers_.empty()) {
-        return;
-    }
-    if (!controller_switch_client_->service_is_ready()) {
-        RCLCPP_WARN(node_->get_logger(),
-                    "controller_manager switch service is not ready.");
-        return;
-    }
-
-    auto request =
-        std::make_shared<controller_manager_msgs::srv::SwitchController::Request>();
-    request->activate_controllers = stopped_controllers_;
-    request->strictness =
-        controller_manager_msgs::srv::SwitchController::Request::STRICT;
-    request->activate_asap = true;
-    request->timeout.sec = 2;
-
-    controller_switch_client_->async_send_request(
-        request,
-        [this](
-            rclcpp::Client<controller_manager_msgs::srv::SwitchController>::
-                SharedFuture future) {
-            if (!future.get()->ok) {
-                RCLCPP_ERROR(node_->get_logger(),
-                             "Failed to reactivate motion controllers after "
-                             "handguide mode.");
-                return;
-            }
-            stopped_controllers_.clear();
         });
 }
 
